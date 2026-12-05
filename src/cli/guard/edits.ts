@@ -1,6 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { hasGeneratedOrVendoredSegment, SOURCE_EXT_RE } from "./scope.js";
+import {
+	hasGeneratedOrVendoredSegment,
+	SOURCE_EXT_ALTERNATION,
+	SOURCE_EXT_RE,
+} from "./scope.js";
 import { splitSimpleCommands } from "./shell.js";
 
 /**
@@ -415,8 +419,10 @@ function overwritesExistingSource(
 
 // ── how many files a text rewrite touches ──────────────────────────────────
 
-const SOURCE_PATH_GLOBAL_RE =
-	/[\w@~./-]*[\w-]\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)\b/g;
+const SOURCE_PATH_GLOBAL_RE = new RegExp(
+	`[\\w@~./-]*[\\w-]\\.(?:${SOURCE_EXT_ALTERNATION})\\b`,
+	"g",
+);
 
 /**
  * Anything that fans one rewrite out over a set of files the command does not
@@ -425,8 +431,14 @@ const SOURCE_PATH_GLOBAL_RE =
  * either names its files (counted below), globs them, or reads them from one
  * of these.
  */
-const FAN_OUT_RE =
-	/(?:^|[\s;|&(])(?:find|xargs|git\s+ls-files|rg\s+-l|grep\s+-\w*l)\b|[*?]\S*\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)\b|\b(?:glob|rglob|iglob|os\.walk|readdirSync|readdir|Dir\.glob|Dir\[)\b/;
+const FAN_OUT_RE = new RegExp(
+	[
+		String.raw`(?:^|[\s;|&(])(?:find|xargs|git\s+ls-files|rg\s+-l|grep\s+-\w*l)\b`,
+		String.raw`[*?]\S*\.(?:${SOURCE_EXT_ALTERNATION})\b`,
+		String.raw`\b(?:glob|rglob|iglob|os\.walk|readdirSync|readdir|Dir\.glob)\b`,
+		String.raw`\bDir\[`,
+	].join("|"),
+);
 
 /**
  * True when a text rewrite is a codemod: it fans out over files it does not

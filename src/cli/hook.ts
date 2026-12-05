@@ -12,8 +12,7 @@ import {
 } from "./guard/messages.js";
 import { analyzePatterns, SHELL_EXPANSION_RE } from "./guard/pattern-intent.js";
 import {
-	filterSelectsNonSource,
-	filterSelectsOnlySource,
+	filterCoverage,
 	isExplicitFile,
 	resolveSearchScope,
 } from "./guard/scope.js";
@@ -150,14 +149,13 @@ function classifySearch(
 		// -v/-L hunt the ABSENCE of the pattern — not a reference lookup.
 		return undefined;
 	}
-	if (filterSelectsNonSource(inv)) {
-		// `--include=*.ex` alongside `*.ts`: the search asks for hits
-		// find_references cannot return.
-		return undefined;
-	}
-	if (!filterSelectsOnlySource(inv) && env.hasOtherCode(inv.paths)) {
-		// An unfiltered search over a polyglot tree hunts the other
-		// languages' uses too.
+	// A search that also covers code find_references cannot see (a filter
+	// naming another language, or no filter over a polyglot tree) runs as typed.
+	const coverage = filterCoverage(inv);
+	if (
+		coverage === "mixed" ||
+		(coverage === "none" && env.hasOtherCode(inv.paths))
+	) {
 		return undefined;
 	}
 	const intent = analyzePatterns(inv.patterns, inv.syntax);
