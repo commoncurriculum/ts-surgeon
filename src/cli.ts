@@ -13,7 +13,6 @@ import {
 	installClaudeHook,
 	installOpencodeHook,
 	runHook,
-	runPostHook,
 	type SearchAnswerer,
 } from "./cli/hook.js";
 import { findNearestTsconfig, prepareParams } from "./cli/paths.js";
@@ -529,9 +528,6 @@ export async function runCli(
 			case "install":
 				return runInstall(rest, out);
 			case "hook":
-				if (rest.includes("--post")) {
-					return runPostHook(readStdin, out);
-				}
 				// An undefined answerSearch falls through to runHook's default.
 				return await runHook(
 					rest,

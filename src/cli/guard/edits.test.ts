@@ -17,15 +17,33 @@ function diskWith(...files: string[]): EditEnvironment {
 }
 
 describe("detectSourceRewrite", () => {
-	it("blocks in-place stream editors over sources", () => {
+	it("blocks in-place stream editors across sources", () => {
 		for (const command of [
-			"sed -i 's/oldName/newName/g' src/utils.ts",
-			"sed -i '' 's/a/b/' lib/component.tsx",
-			"perl -pi -e 's/foo/bar/' src/index.js",
+			"sed -i 's/oldName/newName/g' src/utils.ts src/app.ts",
+			"sed -i '' 's/a/b/' lib/*.tsx",
+			"perl -pi -e 's/foo/bar/' src/index.js src/main.js",
+			"find src -name '*.ts' | xargs sed -i 's/a/b/'",
+			"git ls-files 'src/*.ts' | xargs perl -pi -e 's/a/b/'",
 		]) {
 			expect(detectSourceRewrite(command, emptyDisk), command).toBe(
 				"stream-editor",
 			);
+		}
+	});
+
+	// One file is an ordinary edit: the harness's edit tool and `sed -i` on it
+	// carry the same risk, and blocking it only taught agents to ignore the hook.
+	it("lets a rewrite of exactly one source file through", () => {
+		for (const command of [
+			"sed -i 's/oldName/newName/g' src/utils.ts",
+			"sed -i '' 's/a/b/' lib/component.tsx",
+			"perl -pi -e 's/foo/bar/' src/index.js",
+			`python3 -c "import pathlib; p=pathlib.Path('f.ts'); p.write_text(p.read_text().replace('a','b'))"`,
+			`node --eval "const s=fs.readFileSync('src/x.ts','utf8'); fs.writeFileSync('src/x.ts', s.replace('a','b'))"`,
+			`python3 <<'EOF'\nimport pathlib\np = pathlib.Path('src/x.ts')\np.write_text(p.read_text().replace('a','b'))\nEOF`,
+			`node -e "fs.writeFileSync('a.json', x); fs.writeFileSync('src/x.ts', fs.readFileSync('src/x.ts','utf8').replace('a','b'))"`,
+		]) {
+			expect(detectSourceRewrite(command, emptyDisk), command).toBeUndefined();
 		}
 	});
 
@@ -34,11 +52,11 @@ describe("detectSourceRewrite", () => {
 	// the nearest undetected interpreter, so the rule is the effect instead.
 	it("blocks read-substitute-write one-liners in any interpreter", () => {
 		for (const command of [
-			`python3 -c "import pathlib; p=pathlib.Path('f.ts'); p.write_text(p.read_text().replace('a','b'))"`,
+			`python3 -c "import pathlib\nfor p in pathlib.Path('src').rglob('*.ts'): p.write_text(p.read_text().replace('a','b'))"`,
 			`node -e "fs.writeFileSync(f, fs.readFileSync(f,'utf8').replace(/a/g,'b'))"`,
-			`node --eval "const s=fs.readFileSync('src/x.ts','utf8'); fs.writeFileSync('src/x.ts', s.replace('a','b'))"`,
-			`ruby -e "File.write('a.ts', File.read('a.ts').gsub('x','y'))"`,
-			`php -r "file_put_contents('a.ts', str_replace('x','y', file_get_contents('a.ts')));"`,
+			`node --eval "for (const f of ['src/x.ts','src/y.ts']) fs.writeFileSync(f, fs.readFileSync(f,'utf8').replace('a','b'))"`,
+			`ruby -e "Dir.glob('**/*.ts').each { |f| File.write(f, File.read(f).gsub('x','y')) }"`,
+			`php -r "foreach (['a.ts','b.ts'] as $f) file_put_contents($f, str_replace('x','y', file_get_contents($f)));"`,
 			`bun -e "await Bun.write(p, (await Bun.file(p).text()).replace(a,b))"`,
 		]) {
 			expect(detectSourceRewrite(command, emptyDisk), command).toBe(
@@ -85,9 +103,9 @@ describe("detectSourceRewrite", () => {
 	// `sed -i`, sitting in plain sight in the command string.
 	it("blocks attached eval flags and heredoc-fed interpreters", () => {
 		for (const command of [
-			`node --eval="fs.writeFileSync('src/x.ts', fs.readFileSync('src/x.ts','utf8').replace('a','b'))"`,
-			`python3 -c"open('src/x.ts','w').write(open('src/x.ts').read().replace('a','b'))"`,
-			`python3 <<'EOF'\nimport pathlib\np = pathlib.Path('src/x.ts')\np.write_text(p.read_text().replace('a','b'))\nEOF`,
+			`node --eval="for (const f of ['src/x.ts','src/y.ts']) fs.writeFileSync(f, fs.readFileSync(f,'utf8').replace('a','b'))"`,
+			`python3 -c"for f in ['src/x.ts','src/y.ts']: open(f,'w').write(open(f).read().replace('a','b'))"`,
+			`python3 <<'EOF'\nimport pathlib\nfor p in pathlib.Path('src').glob('*.ts'):\n  p.write_text(p.read_text().replace('a','b'))\nEOF`,
 		]) {
 			expect(detectSourceRewrite(command, emptyDisk), command).toBe(
 				"interpreter",
@@ -117,10 +135,7 @@ describe("detectSourceRewrite", () => {
 		for (const command of [
 			// The .json write is real, and would be the only literal target found —
 			// but it is not the only write, and the other one rewrites a source file.
-			`node -e "fs.writeFileSync('a.json', x); fs.writeFileSync('src/x.ts', fs.readFileSync('src/x.ts','utf8').replace('a','b'))"`,
-			`node -e "fs.writeFileSync('src/x.ts', fs.readFileSync('src/x.ts','utf8').replace('a','b')); fs.writeFileSync('log.json', y)"`,
-			// One write, but its target is a variable: nothing is proven about it.
-			`node -e "fs.writeFileSync(out, fs.readFileSync('src/a.ts','utf8').replace('a','b'))"`,
+			`node -e "fs.writeFileSync('a.json', x); for (const f of ['src/x.ts','src/y.ts']) fs.writeFileSync(f, fs.readFileSync(f,'utf8').replace('a','b'))"`,
 			// A variable-target write with a harmless non-source path elsewhere in
 			// the command (caught in review, 2026-07-30): the .json must not vouch
 			// for a destination the guard cannot see.

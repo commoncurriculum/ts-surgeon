@@ -14,12 +14,8 @@ import { ALLOW_MARKER } from "./messages.js";
  * it. Both cost more than the guard itself: see compile.ts. Quoted because the
  * cache path contains the user's home directory.
  */
-function hookCommands(binaryPath: string): {
-	pre: string;
-	post: string;
-} {
-	const quoted = `"${binaryPath}"`;
-	return { pre: quoted, post: `${quoted} --post` };
+function hookCommand(binaryPath: string): string {
+	return `"${binaryPath}"`;
 }
 
 /**
@@ -107,16 +103,16 @@ export function installOpencodeHook(cwd: string, out: Writer): void {
 }
 
 /**
- * Installs the PreToolUse guard and the PostToolUse teaching hook into a
- * project's .claude/settings.json (Claude Code hooks). Merges with existing
- * settings; idempotent; upgrades older installs in place.
+ * Installs the PreToolUse guard into a project's .claude/settings.json (Claude
+ * Code hooks). Merges with existing settings; idempotent; upgrades older
+ * installs in place, including removing the retired PostToolUse teaching hook.
  */
 export function installClaudeHook(
 	cwd: string,
 	out: Writer,
 	binaryPath: string,
 ): void {
-	const { pre, post } = hookCommands(binaryPath);
+	const pre = hookCommand(binaryPath);
 	const settingsPath = path.join(cwd, ".claude", "settings.json");
 	let settings: Record<string, unknown> = {};
 	if (existsSync(settingsPath)) {
@@ -132,13 +128,11 @@ export function installClaudeHook(
 	settings.hooks ??= {};
 	const hooks = settings.hooks as Record<string, unknown>;
 	hooks.PreToolUse ??= [];
-	hooks.PostToolUse ??= [];
 	type HookEntry = {
 		matcher?: string;
 		hooks?: Array<{ type?: string; command?: string; timeout?: number }>;
 	};
 	const preToolUse = hooks.PreToolUse as HookEntry[];
-	const postToolUse = hooks.PostToolUse as HookEntry[];
 	const notes: string[] = [];
 
 	const isGuardHook = (entry: HookEntry) =>
@@ -181,31 +175,23 @@ export function installClaudeHook(
 
 	// `--post` alone would match any unrelated hook that happens to take that
 	// flag; it only identifies ours alongside a guard command.
-	const existingPost = postToolUse.find((entry) =>
+	const isTeachingHook = (entry: HookEntry) =>
 		entry.hooks?.some(
 			(hook) =>
 				hook.command !== undefined &&
 				GUARD_COMMAND.test(hook.command) &&
 				hook.command.includes("--post"),
-		),
-	);
-	if (existingPost) {
-		for (const hook of existingPost.hooks ?? []) {
-			if (hook.command !== undefined && hook.command !== post) {
-				hook.command = post;
-				notes.push(
-					`Pointed the ts-surgeon PostToolUse hook in ${settingsPath} at the compiled binary.\n`,
-				);
-			}
-		}
-	} else {
-		postToolUse.push({
-			matcher: "Bash|Grep",
-			hooks: [{ type: "command", command: post, timeout: 30 }],
-		});
-		notes.push(
-			`Added the ts-surgeon PostToolUse teaching hook in ${settingsPath} (after an executed search it suggests the exact ts-surgeon equivalent — e.g. call find_references --symbol-name <name>).\n`,
 		);
+	if (Array.isArray(hooks.PostToolUse)) {
+		const postToolUse = hooks.PostToolUse as HookEntry[];
+		const kept = postToolUse.filter((entry) => !isTeachingHook(entry));
+		if (kept.length !== postToolUse.length) {
+			// JSON.stringify drops an undefined key, so an emptied list disappears.
+			hooks.PostToolUse = kept.length === 0 ? undefined : kept;
+			notes.push(
+				`Removed the retired ts-surgeon PostToolUse teaching hook from ${settingsPath}.\n`,
+			);
+		}
 	}
 
 	if (notes.length === 0) {

@@ -121,11 +121,18 @@ describe("isAnswerable", () => {
 	// Decides whether the hook intercepts the search or lets it run, and had no
 	// test of its own: a status that renders content but is missing here throws a
 	// complete answer away silently.
-	it("answers for every status that renders real content", () => {
+	it("answers only when every hunted name has real references", () => {
 		expect(isAnswerable([{ symbolName: "a", status: "not-found" }])).toBe(
 			false,
 		);
 		expect(isAnswerable([])).toBe(false);
+		// A candidate list asking for targetFilePath replaces the grep's hits
+		// with nothing usable, so the search runs instead.
+		expect(
+			isAnswerable([
+				{ symbolName: "a", status: "ambiguous", message: "two of them" },
+			]),
+		).toBe(false);
 		for (const result of [
 			{
 				symbolName: "a",
@@ -139,14 +146,14 @@ describe("isAnswerable", () => {
 				declarations: [{ definition, references: [ref(1)] }],
 				unsearched: [ref(2)],
 			},
-			{ symbolName: "a", status: "ambiguous" as const, message: "two of them" },
 		]) {
 			expect(isAnswerable([result]), result.status).toBe(true);
-			// Still answerable alongside a symbol that resolved to nothing.
+			// A second hunted name with no declaration still has text hits the
+			// answer would drop.
 			expect(
 				isAnswerable([{ symbolName: "b", status: "not-found" }, result]),
 				result.status,
-			).toBe(true);
+			).toBe(false);
 		}
 	});
 });

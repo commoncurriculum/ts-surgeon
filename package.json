@@ -13,11 +13,7 @@
 	"bin": {
 		"ts-surgeon": "dist/index.js"
 	},
-	"files": [
-		"dist",
-		"package.json",
-		"README.md"
-	],
+	"files": ["dist", "package.json", "README.md"],
 	"publishConfig": {
 		"access": "public"
 	},
@@ -46,16 +42,9 @@
 		"test:e2e:guard": "pnpm run build && vitest run --config vitest.e2e.config.ts e2e/guard-binary.e2e.test.ts",
 		"test:e2e:tsgo": "pnpm run build && vitest run --config vitest.e2e.config.ts e2e/tsgo-answer.e2e.test.ts"
 	},
-	"keywords": [
-		"cli",
-		"ts-morph",
-		"refactoring",
-		"typescript"
-	],
+	"keywords": ["cli", "ts-morph", "refactoring", "typescript"],
 	"author": "Common Curriculum",
-	"contributors": [
-		"SiroSuzume (original author of mcp-ts-morph)"
-	],
+	"contributors": ["SiroSuzume (original author of mcp-ts-morph)"],
 	"license": "MIT",
 	"engines": {
 		"node": ">=22"

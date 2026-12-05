@@ -5,7 +5,23 @@
  * as source — that is where project code lives.
  */
 
-export const SOURCE_EXT_RE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)\b/;
+const SOURCE_EXTENSIONS = [
+	"ts",
+	"tsx",
+	"mts",
+	"cts",
+	"js",
+	"jsx",
+	"mjs",
+	"cjs",
+];
+
+/** `ts|tsx|…`, for regexes that need the source extensions inline. */
+export const SOURCE_EXT_ALTERNATION = SOURCE_EXTENSIONS.join("|");
+
+export const SOURCE_EXT_RE = new RegExp(`\\.(${SOURCE_EXT_ALTERNATION})\\b`);
+
+const SOURCE_EXTS = new Set(SOURCE_EXTENSIONS);
 
 export const RG_SOURCE_TYPES = new Set([
 	"ts",
@@ -71,6 +87,43 @@ export function isNonSourcePath(p: string): boolean {
 /** A path token that names one concrete file (an extension, no glob chars). */
 export function isExplicitFile(p: string): boolean {
 	return !/[*?[]/.test(p) && hasFileExtension(p);
+}
+
+/** Extensions a glob names: `*.ex` → [ex]; `*.{ts,ex}` → [ts, ex]. */
+function globExtensions(glob: string): string[] {
+	const braces = /\.\{([^}]*)\}$/.exec(glob);
+	if (braces) {
+		return braces[1].split(",").map((ext) => ext.trim().replace(/^\./, ""));
+	}
+	const single = /\.([A-Za-z0-9]{1,8})$/.exec(glob);
+	return single ? [single[1]] : [];
+}
+
+/**
+ * What an --include/--glob/--type filter lets through:
+ * - "none": no filter, or one that names no extension (`src/**`), so the paths
+ *   decide;
+ * - "source-only": TS/JS and nothing else;
+ * - "mixed": other files too, whose hits find_references cannot return.
+ */
+export function filterCoverage(inv: {
+	includeGlobs: string[];
+	rgTypes: string[];
+}): "none" | "source-only" | "mixed" {
+	const globExts = inv.includeGlobs.map(globExtensions);
+	const selectsOther =
+		globExts.some((exts) =>
+			exts.some((ext) => !SOURCE_EXTS.has(ext.toLowerCase())),
+		) ||
+		// `--type-add 'tsx:*.tsx' -t tsx` names a custom type after its extension.
+		inv.rgTypes.some((t) => !RG_SOURCE_TYPES.has(t) && !SOURCE_EXTS.has(t));
+	if (selectsOther) {
+		return "mixed";
+	}
+	const narrowed =
+		(globExts.length > 0 || inv.rgTypes.length > 0) &&
+		globExts.every((exts) => exts.length > 0);
+	return narrowed ? "source-only" : "none";
 }
 
 export type SearchScope = "source" | "non-source" | "unknown";

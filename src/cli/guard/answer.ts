@@ -234,11 +234,15 @@ const REFERENCE_DISPLAY_CAP = 40;
  * hook-answer.e2e.test.ts.
  */
 export function isAnswerable(results: PerSymbolResult[]): boolean {
-	return results.some(
-		(r) =>
-			r.status === "found" ||
-			r.status === "multiple" ||
-			r.status === "ambiguous",
+	// Every hunted name needs real references. An "ambiguous" result is only a
+	// candidate list asking for a targetFilePath, and a name with no declaration
+	// still has text hits the grep would have shown; answering either blocks the
+	// search and hands back less than it would have found (observed
+	// 2026-12-05: a two-file import pair came back as "2 declarations, pass
+	// targetFilePath" in place of the grep's matches).
+	return (
+		results.length > 0 &&
+		results.every((r) => r.status === "found" || r.status === "multiple")
 	);
 }
 
