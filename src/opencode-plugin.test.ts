@@ -33,12 +33,12 @@ describe("TsSurgeonGuard (opencode plugin)", () => {
 		expect(plugins.every((plugin) => typeof plugin === "function")).toBe(true);
 	});
 
-	it("throws on bash commands that hand-edit TS/JS sources", async () => {
+	it("throws on bash commands that rewrite TS/JS sources across files", async () => {
 		const guard = await loadGuard();
 		await expect(
 			guard(
 				{ tool: "bash" },
-				{ args: { command: "sed -i 's/a/b/' src/x.ts" } },
+				{ args: { command: "sed -i 's/a/b/' src/x.ts src/y.ts" } },
 			),
 		).rejects.toThrow(/ts-surgeon/);
 	});
@@ -110,46 +110,11 @@ describe("TsSurgeonGuard (opencode plugin)", () => {
 		).resolves.toBeUndefined();
 	});
 
-	it("teaches the ts-surgeon equivalent after an executed search", async () => {
-		const { answerSearch } = fakeAnswerer(false); // fail open → search runs
-		const hooks = await createTsSurgeonGuard(answerSearch)();
-		await hooks["tool.execute.before"](
-			{ tool: "bash", callID: "c1" },
-			{ args: { command: "grep -rn calculateSum src/" } },
-		);
-		const result = { output: "src/cart.ts:2: calculateSum(1, 2)" };
-		await hooks["tool.execute.after"]({ tool: "bash", callID: "c1" }, result);
-		expect(result.output).toContain("next time");
-		expect(result.output).toContain(
-			"call find_references --symbol-name calculateSum",
-		);
-	});
-
-	it("always teaches after a source grep that ts-surgeon could perform", async () => {
-		const { answerSearch } = fakeAnswerer(false);
-		const hooks = await createTsSurgeonGuard(answerSearch)();
-		await hooks["tool.execute.before"](
-			{ tool: "grep", callID: "native-grep" },
-			{ args: { pattern: "calculateSum", path: "src/math.ts" } },
-		);
-		const grepResult = { output: "src/math.ts:1: calculateSum" };
-		await hooks["tool.execute.after"](
-			{ tool: "grep", callID: "native-grep" },
-			grepResult,
-		);
-		expect(grepResult.output).toContain("use ts-surgeon");
-		expect(grepResult.output).toContain("--symbol-name calculateSum");
-
-		await hooks["tool.execute.before"](
-			{ tool: "bash", callID: "single-file-bash" },
-			{ args: { command: "grep -n calculateSum src/math.ts" } },
-		);
-		const bashResult = { output: "1:calculateSum" };
-		await hooks["tool.execute.after"](
-			{ tool: "bash", callID: "single-file-bash" },
-			bashResult,
-		);
-		expect(bashResult.output).toContain("use ts-surgeon");
+	it("adds nothing after a search runs", async () => {
+		const hooks = await createTsSurgeonGuard(
+			fakeAnswerer(false).answerSearch,
+		)();
+		expect(Object.keys(hooks)).toEqual(["tool.execute.before"]);
 	});
 
 	it("answers searches regardless of TS_SURGEON_STRICT (strict split retired)", async () => {

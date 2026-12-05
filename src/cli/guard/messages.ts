@@ -30,7 +30,7 @@ export function isOperatorAllowed(env: NodeJS.ProcessEnv = process.env) {
  * guarantee.
  */
 const NO_BYPASS_FOOTER =
-	"This is a policy decision, not a puzzle: reaching for a mechanism this check happens not to inspect (another interpreter, a script file, a different harness tool) evades the decision rather than satisfying it. If this exact operation is truly required (e.g. the ts-surgeon CLI itself fails in this project), say so and ask the user — the operator escape hatch is documented in the ts-surgeon README. Reading source by name (non-recursive greps on named files) is always allowed.";
+	"This is a policy decision, not a puzzle: reaching for a mechanism this check happens not to inspect (another interpreter, a script file) evades the decision rather than satisfying it. If this exact operation is truly required (e.g. the ts-surgeon CLI itself fails in this project), say so and ask the user — the operator escape hatch is documented in the ts-surgeon README. Reading source by name (non-recursive greps on named files) is always allowed.";
 
 /**
  * Prepended when a blocked command carries the old inline escape-hatch prefix.
@@ -50,9 +50,9 @@ export function withInertPrefixNote(command: string, text: string): string {
 /** How each detected write effect is described back to the agent. */
 const REWRITE_DESCRIPTIONS: Record<SourceRewriteKind, string> = {
 	"stream-editor":
-		"hand-edits TypeScript/JavaScript sources with text replacement (sed/perl -i)",
+		"rewrites TypeScript/JavaScript sources across files with text replacement (sed/perl -i over several files, a glob, or a file list)",
 	interpreter:
-		"hand-edits TypeScript/JavaScript sources with text replacement — an interpreter one-liner that reads a file, substitutes text, and writes it back is the same edit as `sed -i`, and is caught for the same reason",
+		"rewrites TypeScript/JavaScript sources across files with text replacement — an interpreter script that reads files, substitutes text, and writes them back is the same codemod as `sed -i` over them",
 	overwrite:
 		"overwrites an existing TypeScript/JavaScript source file wholesale (shell redirect or `tee`)",
 };
@@ -61,7 +61,7 @@ export function editBlockMessage(kind: SourceRewriteKind): string {
 	const alternative =
 		kind === "overwrite"
 			? "Replacing a whole file by redirect leaves no reviewable diff and drops whatever else was in it. Use your harness's file-edit tool for authored changes, or the AST-accurate CLI for mechanical ones:"
-			: "Text replacement misses imports, re-exports, and same-name collisions. Use the AST-accurate CLI instead:";
+			: "Text replacement across files misses imports, re-exports, and same-name collisions. A one-file edit is fine: make it with your harness's file-edit tool. For a change across files, use the AST-accurate CLI:";
 	return `ts-surgeon: this command ${REWRITE_DESCRIPTIONS[kind]}.
 ${alternative}
   npx -y @commoncurriculum/ts-surgeon guide     # when to use which tool

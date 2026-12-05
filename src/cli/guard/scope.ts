@@ -73,6 +73,57 @@ export function isExplicitFile(p: string): boolean {
 	return !/[*?[]/.test(p) && hasFileExtension(p);
 }
 
+/** Extensions a glob names: `*.ex` → [ex]; `*.{ts,ex}` → [ts, ex]. */
+function globExtensions(glob: string): string[] {
+	const braces = /\.\{([^}]*)\}$/.exec(glob);
+	if (braces) {
+		return braces[1].split(",").map((ext) => ext.trim().replace(/^\./, ""));
+	}
+	const single = /\.([A-Za-z0-9]{1,8})$/.exec(glob);
+	return single ? [single[1]] : [];
+}
+
+const SOURCE_EXTS = new Set([
+	"ts",
+	"tsx",
+	"mts",
+	"cts",
+	"js",
+	"jsx",
+	"mjs",
+	"cjs",
+]);
+
+/**
+ * True when an --include/--glob/--type filter also selects non-TS/JS files.
+ * find_references only knows TS/JS, so answering such a search would drop
+ * every hit in the other files the filter asked for.
+ */
+export function filterSelectsNonSource(inv: {
+	includeGlobs: string[];
+	rgTypes: string[];
+}): boolean {
+	return (
+		inv.includeGlobs.some((g) =>
+			globExtensions(g).some((ext) => !SOURCE_EXTS.has(ext.toLowerCase())),
+		) ||
+		// `--type-add 'tsx:*.tsx' -t tsx` names a custom type after its extension.
+		inv.rgTypes.some((t) => !RG_SOURCE_TYPES.has(t) && !SOURCE_EXTS.has(t))
+	);
+}
+
+/** True when an --include/--glob/--type filter narrows the search to TS/JS only. */
+export function filterSelectsOnlySource(inv: {
+	includeGlobs: string[];
+	rgTypes: string[];
+}): boolean {
+	return (
+		(inv.includeGlobs.length > 0 || inv.rgTypes.length > 0) &&
+		!filterSelectsNonSource(inv) &&
+		inv.includeGlobs.every((g) => globExtensions(g).length > 0)
+	);
+}
+
 export type SearchScope = "source" | "non-source" | "unknown";
 
 export function resolveSearchScope(inv: {

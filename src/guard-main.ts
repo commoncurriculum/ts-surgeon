@@ -1,5 +1,5 @@
 import { answerSearchViaTsgo } from "./cli/guard/answer-tsgo.js";
-import { runHook, runPostHook } from "./cli/hook.js";
+import { runHook } from "./cli/hook.js";
 import { readStdinDefault } from "./cli/params.js";
 
 /**
@@ -7,7 +7,7 @@ import { readStdinDefault } from "./cli/params.js";
  *
  * The guard runs on every single tool call, so it must not pay for anything it
  * does not use: no tool registry, no ts-morph, no TypeScript compiler. It
- * reuses runHook/runPostHook so there is exactly one decision path shared with
+ * reuses runHook so there is exactly one decision path shared with
  * `ts-surgeon hook`; only the entry differs. The expensive tier (an actual
  * find_references answer) runs tsgo as a child process, from answer-tsgo.ts.
  *
@@ -17,11 +17,13 @@ import { readStdinDefault } from "./cli/params.js";
 
 async function main(): Promise<number> {
 	const command = process.argv[2];
-	const out = { write: (chunk: string) => process.stdout.write(chunk) };
 	const err = { write: (chunk: string) => process.stderr.write(chunk) };
-	return command === "--post"
-		? runPostHook(readStdinDefault, out)
-		: await runHook([], readStdinDefault, err, answerSearchViaTsgo);
+	return await runHook(
+		command === "--post" ? ["--post"] : [],
+		readStdinDefault,
+		err,
+		answerSearchViaTsgo,
+	);
 }
 
 main()

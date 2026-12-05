@@ -96,20 +96,17 @@ describe("ts-surgeon install", () => {
 	it("names the executable directly, with no npx and no shell wrapper", () => {
 		const settings = (globalThis as { __settings?: SettingsShape }).__settings;
 		const pre = settings?.hooks?.PreToolUse?.[0]?.hooks?.[0]?.command ?? "";
-		const post = settings?.hooks?.PostToolUse?.[0]?.hooks?.[0]?.command ?? "";
 
 		expect(pre).toBe(`"${binaryPath}"`);
-		expect(post).toBe(`"${binaryPath}" --post`);
-		for (const command of [pre, post]) {
-			expect(command).not.toContain("npx");
-			expect(command).not.toMatch(/\bif\b|&&|\|\||;/);
-		}
+		expect(pre).not.toContain("npx");
+		expect(pre).not.toMatch(/\bif\b|&&|\|\||;/);
+		expect(settings?.hooks?.PostToolUse).toBeUndefined();
 	});
 
-	it("blocks an in-place source edit with no runtime on PATH", () => {
+	it("blocks an in-place edit across source files with no runtime on PATH", () => {
 		const { status, stderr } = runGuard({
 			tool_name: "Bash",
-			tool_input: { command: "sed -i '' s/a/b/ src/thing.ts" },
+			tool_input: { command: "sed -i '' s/a/b/ src/thing.ts src/other.ts" },
 			cwd: project,
 		});
 
@@ -170,8 +167,8 @@ describe("ts-surgeon install", () => {
 		expect(res.status).toBe(2);
 	});
 
-	it("runs the teaching hook with no runtime on PATH", () => {
-		const { status } = runGuard(
+	it("keeps the retired --post entry of older installs a silent no-op", () => {
+		const { status, stderr } = runGuard(
 			{
 				tool_name: "Bash",
 				tool_input: { command: "ls -la" },
@@ -180,6 +177,7 @@ describe("ts-surgeon install", () => {
 			["--post"],
 		);
 
+		expect(stderr).toBe("");
 		expect(status).toBe(0);
 	});
 });

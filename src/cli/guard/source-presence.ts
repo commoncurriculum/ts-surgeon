@@ -48,10 +48,43 @@ const SKIP_DIRS = new Set([
 const ENTRY_BUDGET = 1500;
 const MAX_DEPTH = 6;
 
-const cache = new Map<string, boolean>();
+/**
+ * Files in languages and templates find_references cannot see. A recursive
+ * search over a tree holding them hunts those uses too, so answering it with
+ * TS/JS references alone would silently drop real hits (observed 2026-12-05:
+ * a rename sweep across a Phoenix + Ember repo, where `.ex` and `.hbs` files
+ * name the same identifiers).
+ */
+export const OTHER_CODE_EXT_RE =
+	/\.(ex|exs|heex|eex|erl|hrl|py|rb|go|rs|java|kt|kts|swift|php|cs|scala|hbs)$/;
+
+type Walk = {
+	matches: RegExp;
+	/** What an exhausted budget or unreadable directory answers. */
+	whenUnknown: boolean;
+	cache: Map<string, boolean>;
+};
+
+const SOURCE_WALK: Walk = {
+	matches: SOURCE_EXT_RE,
+	whenUnknown: true,
+	cache: new Map(),
+};
+
+// Unknown answers false: failing to prove other code is there keeps the
+// search answerable, as it was before this check existed.
+const OTHER_CODE_WALK: Walk = {
+	matches: OTHER_CODE_EXT_RE,
+	whenUnknown: false,
+	cache: new Map(),
+};
 
 function containsSourceFile(root: string): boolean {
-	const cached = cache.get(root);
+	return containsMatchingFile(root, SOURCE_WALK);
+}
+
+function containsMatchingFile(root: string, walk: Walk): boolean {
+	const cached = walk.cache.get(root);
 	if (cached !== undefined) {
 		return cached;
 	}
@@ -89,15 +122,36 @@ function containsSourceFile(root: string): boolean {
 				} else if (!SKIP_DIRS.has(entry.name)) {
 					queue.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
 				}
-			} else if (SOURCE_EXT_RE.test(entry.name)) {
+			} else if (walk.matches.test(entry.name)) {
 				found = true;
 				break;
 			}
 		}
 	}
-	const result = found || exhausted;
-	cache.set(root, result);
+	const result = found || (exhausted && walk.whenUnknown);
+	walk.cache.set(root, result);
 	return result;
+}
+
+/**
+ * True when a searched root (the cwd when no path is given) holds code in a
+ * language find_references cannot see. Explicitly named files answer for
+ * themselves.
+ */
+export function rootsContainOtherCode(paths: string[], cwd: string): boolean {
+	const targets = paths.length === 0 ? [cwd] : paths;
+	return targets.some((p) => {
+		const absolute = path.resolve(cwd, p);
+		let stat: fs.Stats;
+		try {
+			stat = fs.statSync(absolute);
+		} catch {
+			return false;
+		}
+		return stat.isFile()
+			? OTHER_CODE_EXT_RE.test(absolute)
+			: containsMatchingFile(absolute, OTHER_CODE_WALK);
+	});
 }
 
 /**

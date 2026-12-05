@@ -413,11 +413,47 @@ function overwritesExistingSource(
 	});
 }
 
+// ── how many files a text rewrite touches ──────────────────────────────────
+
+const SOURCE_PATH_GLOBAL_RE =
+	/[\w@~./-]*[\w-]\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)\b/g;
+
+/**
+ * Anything that fans one rewrite out over a set of files the command does not
+ * spell out: find/xargs/git ls-files, file-listing greps, source globs, and the
+ * directory walkers interpreters use. A shell loop needs no rule of its own: it
+ * either names its files (counted below), globs them, or reads them from one
+ * of these.
+ */
+const FAN_OUT_RE =
+	/(?:^|[\s;|&(])(?:find|xargs|git\s+ls-files|rg\s+-l|grep\s+-\w*l)\b|[*?]\S*\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)\b|\b(?:glob|rglob|iglob|os\.walk|readdirSync|readdir|Dir\.glob|Dir\[)\b/;
+
+/**
+ * True when a text rewrite is a codemod: it fans out over files it does not
+ * name, names more than one source file, or names none it can be pinned to.
+ * A one-file edit is ordinary authoring, and a harness's file-edit tool is the
+ * right way to make it; the guard only stands in front of the cross-file
+ * rewrites where text replacement misses imports, re-exports and same-name
+ * collisions.
+ */
+function rewriteSpansFiles(command: string): boolean {
+	if (FAN_OUT_RE.test(command)) {
+		return true;
+	}
+	const named = new Set(
+		[...command.matchAll(SOURCE_PATH_GLOBAL_RE)]
+			.map((match) => match[0].replace(/^\.\//, ""))
+			.filter((p) => !hasGeneratedOrVendoredSegment(p)),
+	);
+	return named.size !== 1;
+}
+
 // ── entry point ─────────────────────────────────────────────────────────────
 
 /**
  * The write effect this command has on project TS/JS sources, or undefined
- * when it has none the guard recognizes.
+ * when it has none the guard recognizes. sed/perl -i and interpreter rewrites
+ * count only when they span files (see rewriteSpansFiles).
  */
 export function detectSourceRewrite(
 	command: string,
@@ -425,11 +461,12 @@ export function detectSourceRewrite(
 ): SourceRewriteKind | undefined {
 	if (
 		SOURCE_EXT_RE.test(command) &&
-		(IN_PLACE_SED_RE.test(command) || IN_PLACE_PERL_RE.test(command))
+		(IN_PLACE_SED_RE.test(command) || IN_PLACE_PERL_RE.test(command)) &&
+		rewriteSpansFiles(command)
 	) {
 		return "stream-editor";
 	}
-	if (isInterpreterRewrite(command)) {
+	if (isInterpreterRewrite(command) && rewriteSpansFiles(command)) {
 		return "interpreter";
 	}
 	if (overwritesExistingSource(command, env)) {

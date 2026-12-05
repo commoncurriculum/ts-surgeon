@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runCli } from "../cli.js";
 import {
 	ALLOW_MARKER,
-	buildSearchTeaching,
 	evaluateBashCommand,
 	installClaudeHook,
 	installOpencodeHook,
@@ -28,13 +27,13 @@ function createCapture() {
 }
 
 describe("evaluateBashCommand", () => {
-	it("blocks in-place sed on TS/JS sources", () => {
+	it("blocks in-place sed across TS/JS sources", () => {
 		for (const command of [
-			"sed -i 's/oldName/newName/g' src/utils.ts",
-			"sed -i '' 's/a/b/' lib/component.tsx",
+			"sed -i 's/oldName/newName/g' src/utils.ts src/app.ts",
+			"sed -i '' 's/a/b/' lib/*.tsx",
 			"grep -rl oldName src | xargs sed -i 's/oldName/newName/g' # .ts files",
 			"find src -name '*.ts' -exec sed -i 's/foo/bar/' {} +",
-			"perl -pi -e 's/foo/bar/' src/index.js",
+			"perl -pi -e 's/foo/bar/' src/index.js src/main.js",
 		]) {
 			const verdict = evaluateBashCommand(command);
 			expect(verdict.kind, command).toBe("block");
@@ -47,6 +46,8 @@ describe("evaluateBashCommand", () => {
 	it("allows sed on non-source files and read-only sed", () => {
 		for (const command of [
 			"sed -i 's/foo/bar/' README.md",
+			"sed -i 's/oldName/newName/g' src/utils.ts",
+			"perl -pi -e 's/foo/bar/' src/index.js",
 			"sed -n '10,20p' src/utils.ts",
 			"sed 's/foo/bar/' src/utils.ts > /tmp/out.txt",
 		]) {
@@ -56,7 +57,7 @@ describe("evaluateBashCommand", () => {
 
 	it("ignores the inline TS_SURGEON_ALLOW prefix on edits (escape hatch is operator-only)", () => {
 		const verdict = evaluateBashCommand(
-			`${ALLOW_MARKER} sed -i 's/oldName/newName/g' src/utils.ts`,
+			`${ALLOW_MARKER} sed -i 's/oldName/newName/g' src/utils.ts src/app.ts`,
 		);
 		expect(verdict.kind).toBe("block");
 		if (verdict.kind === "block") {
@@ -101,7 +102,7 @@ done < /tmp/exports.txt`;
 			expectInReason: "find_unused_exports",
 		},
 		{
-			command: `${ALLOW_MARKER} sed -i 's/a/b/' src/x.ts`,
+			command: `${ALLOW_MARKER} sed -i 's/a/b/' src/x.ts src/y.ts`,
 			expectInReason: "rename_symbol",
 		},
 		// Variable-pattern recursive searches targeting sources (loop evasion).
@@ -115,13 +116,13 @@ done < /tmp/exports.txt`;
 				'while read -r name; do hits=$(grep -rn -w "$name" --include=\'*.tsx\' frontend/ | wc -l); echo "$name $hits"; done < names.txt',
 			expectInReason: "find_references",
 		},
-		// In-place edits (the pre-existing block, unchanged).
+		// In-place edits across files.
 		{
-			command: "sed -i 's/oldName/newName/g' src/utils.ts",
+			command: "sed -i 's/oldName/newName/g' src/utils.ts src/app.ts",
 			expectInReason: "rename_symbol",
 		},
 		{
-			command: "perl -pi -e 's/foo/bar/' src/index.js",
+			command: "perl -pi -e 's/foo/bar/' src/**/*.js",
 			expectInReason: "rename_symbol",
 		},
 	];
@@ -397,16 +398,13 @@ describe("guard scope: languages ts-surgeon has nothing to say about", () => {
 		return root;
 	}
 
-	it("neither answers nor teaches for a directory holding no TS/JS", () => {
+	it("lets a search of a directory holding no TS/JS run", () => {
 		const root = polyglotRepo();
 		try {
 			const env = realGuardEnvironment(root);
-			const command = "grep -rn defmodule lib/";
-			expect(evaluateBashCommand(command, env).kind).toBe("allow");
-			expect(buildSearchTeaching("Bash", { command }, env)).toBeUndefined();
-			expect(
-				buildSearchTeaching("Grep", { pattern: "defmodule", path: "lib" }, env),
-			).toBeUndefined();
+			expect(evaluateBashCommand("grep -rn defmodule lib/", env).kind).toBe(
+				"allow",
+			);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
@@ -418,6 +416,43 @@ describe("guard scope: languages ts-surgeon has nothing to say about", () => {
 			const env = realGuardEnvironment(root);
 			const verdict = evaluateBashCommand("grep -rn calculateSum assets/", env);
 			expect(verdict.kind).toBe("answer-search");
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	// Answering with find_references would drop every hit in the other
+	// language, so a search that also covers non-TS code just runs.
+	it("lets a search that also covers non-TS code run", () => {
+		const root = polyglotRepo();
+		try {
+			const env = realGuardEnvironment(root);
+			for (const command of [
+				"grep -rn calculateSum .",
+				"rg calculateSum",
+				"grep -rn calculateSum --include='*.ex' .",
+				"rg calculateSum -g '*.{ts,ex}'",
+				"rg calculateSum -t elixir",
+			]) {
+				expect(evaluateBashCommand(command, env).kind, command).toBe("allow");
+			}
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("still answers when a filter narrows a polyglot search to TS/JS", () => {
+		const root = polyglotRepo();
+		try {
+			const env = realGuardEnvironment(root);
+			for (const command of [
+				"grep -rn calculateSum --include='*.ts' .",
+				"rg calculateSum -t ts",
+			]) {
+				expect(evaluateBashCommand(command, env).kind, command).toBe(
+					"answer-search",
+				);
+			}
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
@@ -438,10 +473,11 @@ describe("block messages", () => {
 	// in-session bypass", which a python3 rewrite disproved on the first try. A
 	// denylist may not claim to be a sandbox.
 	it("state the norm without claiming coverage the check does not have", () => {
-		const verdict = evaluateBashCommand("sed -i 's/a/b/' src/x.ts", {
+		const verdict = evaluateBashCommand("sed -i 's/a/b/' src/x.ts src/y.ts", {
 			cwd: "/repo",
 			exists: () => false,
 			hasSources: () => true,
+			hasOtherCode: () => false,
 		});
 		expect(verdict.kind).toBe("block");
 		if (verdict.kind !== "block") return;
@@ -454,14 +490,15 @@ describe("block messages", () => {
 			cwd: "/repo",
 			exists: (p: string) => p === "/repo/src/app.ts",
 			hasSources: () => true,
+			hasOtherCode: () => false,
 		};
 		const interpreted = evaluateBashCommand(
-			`python3 -c "p=pathlib.Path('a.ts'); p.write_text(p.read_text().replace('x','y'))"`,
+			`python3 -c "for p in pathlib.Path('src').rglob('*.ts'): p.write_text(p.read_text().replace('x','y'))"`,
 			disk,
 		);
 		expect(interpreted.kind).toBe("block");
 		if (interpreted.kind === "block") {
-			expect(interpreted.reason).toContain("interpreter one-liner");
+			expect(interpreted.reason).toContain("interpreter script");
 		}
 		const overwritten = evaluateBashCommand(
 			"cat > src/app.ts <<'EOF'\nx\nEOF",
@@ -476,139 +513,26 @@ describe("block messages", () => {
 
 // formatSearchAnswer / mapBatchResults are covered in src/cli/guard/answer.test.ts.
 
-describe("buildSearchTeaching", () => {
-	it("gives the exact find_references command for an identifier hunt", () => {
-		const line = buildSearchTeaching("Bash", {
-			command: "grep -rn calculateSum src/",
-		});
-		expect(line).toContain("next time");
-		expect(line).toContain(
-			"npx -y @commoncurriculum/ts-surgeon call find_references --symbol-name calculateSum",
-		);
-	});
-
-	it("lists every symbol of a multi-symbol hunt", () => {
-		const line = buildSearchTeaching("Bash", {
-			command: "rg 'calculateSum|cartTotal' src/",
-		});
-		expect(line).toContain("--symbol-name calculateSum");
-		expect(line).toContain("cartTotal");
-	});
-
-	it("falls back to a generic pointer when no exact translation exists", () => {
-		const line = buildSearchTeaching("Bash", {
-			command: "rg 'foo.*bar' src/",
-		});
-		expect(line).toContain("ts-surgeon");
-		expect(line).toContain("use ts-surgeon");
-		expect(line).toContain("search_pattern");
-		expect(line).not.toContain("--symbol-name");
-	});
-
-	it("teaches after explicit source-file greps that the pre-hook allows", () => {
-		for (const command of [
-			"grep -n calculateSum one-file.ts",
-			"grep -rn addKeyboardShortcuts a.ts b.ts",
-			"rg 'foo.*bar' src/one-file.ts",
-		]) {
-			const line = buildSearchTeaching("Bash", { command });
-			expect(line, command).toContain("use ts-surgeon");
-		}
-	});
-
-	it("says nothing only for searches ts-surgeon cannot replace", () => {
-		for (const command of [
-			"grep -rn error logs/",
-			"ps aux | grep node",
-			"cat notes.txt | grep foo",
-			"grep -rn calculateSum docs/*.md",
-			"ls -la",
-		]) {
-			expect(buildSearchTeaching("Bash", { command }), command).toBeUndefined();
-		}
-	});
-
-	it("covers the native Grep tool, exact and generic", () => {
-		expect(
-			buildSearchTeaching("Grep", { pattern: "calculateSum", path: "src" }),
-		).toContain("--symbol-name calculateSum");
-		expect(
-			buildSearchTeaching("Grep", { pattern: "foo.*bar", path: "src" }),
-		).toContain("search_pattern");
-		expect(
-			buildSearchTeaching("Grep", { pattern: "calculateSum", path: "docs" }),
-		).toBeUndefined();
-		expect(
-			buildSearchTeaching("Grep", {
-				pattern: "calculateSum",
-				include: "*.ts",
-			}),
-		).toContain("--symbol-name calculateSum");
-	});
-
-	it("advertises the wider toolset and the skill on every teaching line", () => {
-		for (const command of [
-			"grep -rn calculateSum src/", // exact
-			"rg 'foo.*bar' src/", // generic
-		]) {
-			const line = buildSearchTeaching("Bash", { command });
-			expect(line, command).toContain("full refactoring toolkit");
-			expect(line, command).toContain("ts-surgeon skill");
-			expect(line, command).toContain("guide");
-			expect(line, command).toContain("rename_symbol");
-		}
-	});
-
-	it("never teaches a typeable bypass", () => {
-		const line = buildSearchTeaching("Bash", {
-			command: "grep -rn calculateSum src/",
-		});
-		expect(line).not.toMatch(/re-run|prefixed with|prefix a command/);
-	});
-});
-
 describe("hook --post (runCli)", () => {
-	function postPayload(toolName: string, input: Record<string, unknown>) {
-		return JSON.stringify({ tool_name: toolName, tool_input: input });
-	}
-
-	it("emits additionalContext with the exact ts-surgeon equivalent", async () => {
-		const out = createCapture();
-		const code = await runCli(["hook", "--post"], out, createCapture(), {
-			readStdin: () =>
-				postPayload("Bash", { command: "grep -rn calculateSum src/" }),
-		});
-		expect(code).toBe(0);
-		const parsed = JSON.parse(out.text);
-		expect(parsed.hookSpecificOutput.hookEventName).toBe("PostToolUse");
-		expect(parsed.hookSpecificOutput.additionalContext).toContain(
-			"call find_references --symbol-name calculateSum",
-		);
-	});
-
-	it("stays silent for commands with nothing to teach, garbage, and the operator hatch", async () => {
+	// The PostToolUse teaching hook is retired: after every search it appended
+	// "next time, use ts-surgeon", which agents learned to tune out. Older
+	// installs still call `hook --post`, so it must stay a silent success.
+	it("is a silent no-op for the installs that still call it", async () => {
 		for (const stdin of [
-			postPayload("Bash", { command: "ls -la" }),
-			postPayload("Bash", { command: "grep -rn error logs/" }),
+			JSON.stringify({
+				tool_name: "Bash",
+				tool_input: { command: "grep -rn calculateSum src/" },
+			}),
 			"{not json",
 		]) {
 			const out = createCapture();
-			const code = await runCli(["hook", "--post"], out, createCapture(), {
+			const err = createCapture();
+			const code = await runCli(["hook", "--post"], out, err, {
 				readStdin: () => stdin,
 			});
 			expect(code, stdin).toBe(0);
 			expect(out.text, stdin).toBe("");
-		}
-		try {
-			vi.stubEnv("TS_SURGEON_ALLOW", "1");
-			const out = createCapture();
-			await runCli(["hook", "--post"], out, createCapture(), {
-				readStdin: () =>
-					postPayload("Bash", { command: "grep -rn calculateSum src/" }),
-			});
-			expect(out.text).toBe("");
-		} finally {
-			vi.unstubAllEnvs();
+			expect(err.text, stdin).toBe("");
 		}
 	});
 });
@@ -637,7 +561,7 @@ describe("hook command (runCli)", () => {
 	it("exits 2 with guidance when a Bash refactor-by-sed arrives", async () => {
 		const err = createCapture();
 		const code = await runCli(["hook"], createCapture(), err, {
-			readStdin: () => payload("Bash", "sed -i 's/a/b/' src/x.ts"),
+			readStdin: () => payload("Bash", "sed -i 's/a/b/' src/x.ts src/y.ts"),
 		});
 		expect(code).toBe(2);
 		expect(err.text).toContain("ts-surgeon");
@@ -873,12 +797,9 @@ describe("installClaudeHook leaves hooks it does not own alone", () => {
 		expect(settings.hooks.PostToolUse[0].hooks[0].command).toBe(foreignPost);
 		// The guard is added alongside them rather than replacing them.
 		expect(settings.hooks.PreToolUse).toHaveLength(2);
-		expect(settings.hooks.PostToolUse).toHaveLength(2);
+		expect(settings.hooks.PostToolUse).toHaveLength(1);
 		expect(settings.hooks.PreToolUse[1].hooks[0].command).toBe(
 			`"${GUARD_BIN}"`,
-		);
-		expect(settings.hooks.PostToolUse[1].hooks[0].command).toBe(
-			`"${GUARD_BIN}" --post`,
 		);
 	});
 
@@ -926,7 +847,7 @@ describe("installClaudeHook", () => {
 		fs.rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	it("creates .claude/settings.json with the guard and the teaching hook", () => {
+	it("creates .claude/settings.json with the guard only", () => {
 		const out = createCapture();
 		installClaudeHook(tempDir, out, GUARD_BIN);
 		const settings = JSON.parse(
@@ -937,11 +858,41 @@ describe("installClaudeHook", () => {
 		// The compiled guard is named directly: no npx, no shell wrapper. Both
 		// cost more per tool call than the guard itself.
 		expect(entry.hooks[0].command).toBe(`"${GUARD_BIN}"`);
-		const post = settings.hooks.PostToolUse[0];
-		expect(post.matcher).toBe("Bash|Grep");
-		expect(post.hooks[0].command).toBe(`"${GUARD_BIN}" --post`);
+		expect(settings.hooks.PostToolUse).toBeUndefined();
 		expect(out.text).toContain("Installed");
-		expect(out.text).toContain("teaching hook");
+	});
+
+	it("removes the retired PostToolUse teaching hook from older installs", () => {
+		const settingsPath = path.join(tempDir, ".claude", "settings.json");
+		fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
+		fs.writeFileSync(
+			settingsPath,
+			JSON.stringify({
+				hooks: {
+					PreToolUse: [
+						{
+							matcher: "Bash|Grep",
+							hooks: [{ type: "command", command: `"${GUARD_BIN}"` }],
+						},
+					],
+					PostToolUse: [
+						{
+							matcher: "Bash|Grep",
+							hooks: [{ type: "command", command: `"${GUARD_BIN}" --post` }],
+						},
+						{ matcher: "Edit", hooks: [{ type: "command", command: "lint" }] },
+					],
+				},
+			}),
+		);
+		const out = createCapture();
+		installClaudeHook(tempDir, out, GUARD_BIN);
+		const settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8"));
+		expect(settings.hooks.PostToolUse).toEqual([
+			{ matcher: "Edit", hooks: [{ type: "command", command: "lint" }] },
+		]);
+		expect(settings.hooks.PreToolUse).toHaveLength(1);
+		expect(out.text).toContain("Removed the retired");
 	});
 
 	it("registers the opencode plugin in opencode.json and is idempotent", () => {
@@ -1056,13 +1007,9 @@ describe("installClaudeHook", () => {
 
 		const settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8"));
 		expect(settings.env.FOO).toBe("bar");
-		// The pre-existing Edit-lint entry survives; the teaching hook is added
-		// alongside it exactly once.
-		expect(settings.hooks.PostToolUse).toHaveLength(2);
-		expect(settings.hooks.PostToolUse[0].matcher).toBe("Edit");
-		expect(settings.hooks.PostToolUse[1].hooks[0].command).toBe(
-			`"${GUARD_BIN}" --post`,
-		);
+		expect(settings.hooks.PostToolUse).toEqual([
+			{ matcher: "Edit", hooks: [{ type: "command", command: "lint" }] },
+		]);
 		expect(settings.hooks.PreToolUse).toHaveLength(1);
 	});
 });

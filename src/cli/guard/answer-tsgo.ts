@@ -7,6 +7,7 @@ import {
 	type SearchAnswer,
 	type SearchAnswerRequest,
 	formatSearchAnswer,
+	isAnswerable,
 } from "./answer.js";
 import { hasFileExtension } from "./scope.js";
 
@@ -121,7 +122,7 @@ export async function answerSearchViaTsgo(
 		});
 	}
 
-	if (!results.some((r) => r.status === "found" || r.status === "ambiguous")) {
+	if (!isAnswerable(results)) {
 		return { ok: false };
 	}
 	return { ok: true, text: formatSearchAnswer(tsconfigPath, results) };
